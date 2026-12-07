@@ -2,7 +2,7 @@
 
 CLI tool that converts image-only PDFs into searchable PDFs using Chrome's built-in OCR. Google Chrome ships an on-device OCR engine called Screen AI that runs automatically inside the PDF viewer when a scanned document is opened. This project wraps that capability so you can invoke it from the command line or from a Node.js program, without relying on cloud services.
 
-> **Stable release** — This package follows [semantic versioning](https://semver.org/). The public API (CLI flags, library exports, and type definitions) is stable as of v1.0.0. Tested on macOS; Linux and Windows support is experimental.
+> **Stable release** — This package follows [semantic versioning](https://semver.org/). The public API (CLI flags, library exports, and type definitions) is stable as of v1.0.0. Tested on macOS and Linux; Windows support is experimental.
 
 ## Requirements
 
@@ -59,6 +59,8 @@ Arguments and flags are listed below.
 | `<input>` | Path to a PDF file or a glob pattern |
 | `-o, --output <path>` | Output file or directory. When the path points to an existing directory, each output file is placed inside it with the `_searchable` suffix |
 | `--chrome-path <path>` | Path to the Chrome or Chromium executable |
+| `--sandbox` | Launch Chrome with its sandbox enabled (overrides the root-on-Linux default described below) |
+| `--no-sandbox` | Launch Chrome with `--no-sandbox` |
 | `--overwrite` | Overwrite the output file if it already exists |
 | `-v, --verbose` | Print progress details to stderr |
 | `-V, --version` | Print the tool version |
@@ -127,6 +129,7 @@ src/
     viewer-save-ops.ts           save/upload logic executed in the viewer frame
     pipeline.ts                  Orchestrates the full conversion
   utils/
+    chrome-platform.ts           Per-platform Chrome user data dir and sandbox decisions
     pdf-info.ts                  Reads page count via lightweight PDF parsing
     upload-server.ts             Local HTTP server for streaming large PDFs from Chrome
     file-writer.ts               Abstracts fs.writeFile and mkdir
@@ -138,7 +141,8 @@ Each major class implements a corresponding `I`-prefixed interface from `types/i
 
 ## Compatibility and limitations
 
-- macOS is tested. Linux and Windows should work with the same code because the tool auto-detects Chrome at platform-standard paths, but they have not been verified end-to-end.
+- macOS and Linux are tested. The tool auto-detects Chrome at platform-standard paths and copies the Screen AI component from the platform's Chrome user data directory (on Linux: `$CHROME_CONFIG_HOME`, else `$XDG_CONFIG_HOME`, else `~/.config`, with `google-chrome` appended). Windows uses the same code paths but has not been verified end-to-end, so Windows support remains experimental.
+- Running as root on Linux: Chrome refuses to start as root with its sandbox enabled, so in that case only, the tool launches Chrome with `--no-sandbox` and prints a warning. Running as a regular user is recommended. The `noSandbox` library option and the `--sandbox` / `--no-sandbox` CLI flags override this behavior in both directions.
 - Chrome 137 or later is required. Earlier versions do not ship the `PdfSearchifySave` feature. Chrome 138 and newer have the feature enabled by default and no longer accept the flag.
 - The Screen AI component must be present on the host machine. If Chrome has never been used to view a PDF on the system, the component may not have been downloaded yet.
 - Multi-page PDFs are supported. OCR runs on each page as it is loaded in the viewer.
