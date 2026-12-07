@@ -270,6 +270,30 @@ describe("runCli", () => {
     );
   });
 
+  it("--no-sandbox passes through to conversion options", async () => {
+    mocks.globMock.mockResolvedValue(["/docs/input.pdf"]);
+
+    await runCli(["node", "cli.js", "--no-sandbox", "/docs/input.pdf"]);
+
+    expect(mocks.pipelineInstances[0].convert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        noSandbox: true,
+      }),
+    );
+  });
+
+  it("--sandbox passes through to conversion options as noSandbox=false", async () => {
+    mocks.globMock.mockResolvedValue(["/docs/input.pdf"]);
+
+    await runCli(["node", "cli.js", "--sandbox", "/docs/input.pdf"]);
+
+    expect(mocks.pipelineInstances[0].convert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        noSandbox: false,
+      }),
+    );
+  });
+
   it("--overwrite passes through to conversion options", async () => {
     mocks.globMock.mockResolvedValue(["/docs/input.pdf"]);
 
@@ -510,6 +534,18 @@ describe("runCli", () => {
         flags: "--chrome-path <path>",
         description: "Path to Chrome/Chromium executable",
         hasValue: true,
+      },
+      {
+        flags: "--sandbox",
+        description:
+          "Launch Chrome with its sandbox enabled (the default; as root on Linux this is an error without --no-sandbox)",
+        hasValue: false,
+      },
+      {
+        flags: "--no-sandbox",
+        description:
+          "Launch Chrome with --no-sandbox, disabling the Chrome sandbox (required as root on Linux; a warning is printed)",
+        hasValue: false,
       },
       {
         flags: "--overwrite",

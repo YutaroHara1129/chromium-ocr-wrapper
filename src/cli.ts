@@ -31,6 +31,18 @@ export const CLI_FLAGS = [
     hasValue: true,
   },
   {
+    flags: "--sandbox",
+    description:
+      "Launch Chrome with its sandbox enabled (the default; as root on Linux this is an error without --no-sandbox)",
+    hasValue: false,
+  },
+  {
+    flags: "--no-sandbox",
+    description:
+      "Launch Chrome with --no-sandbox, disabling the Chrome sandbox (required as root on Linux; a warning is printed)",
+    hasValue: false,
+  },
+  {
     flags: "--overwrite",
     description: "Overwrite existing output files",
     hasValue: false,
@@ -174,6 +186,12 @@ export async function runCli(argv: string[]): Promise<void> {
             overwrite: options.overwrite as boolean | undefined,
             verbose: options.verbose as boolean | undefined,
             chromePath: options.chromePath as string | undefined,
+            // Commander parses the --sandbox/--no-sandbox pair into a single
+            // `sandbox` boolean; translate it to the library option.
+            noSandbox:
+              options.sandbox === undefined
+                ? undefined
+                : !(options.sandbox as boolean),
             onOcrProgress,
           };
 

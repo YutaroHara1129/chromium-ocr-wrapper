@@ -200,6 +200,60 @@ function createBrowser(page: MockPage): { browser: MockBrowser; context: { newPa
   return { browser, context };
 }
 
+/**
+ * Temporarily replace process.platform so platform-dependent behavior can
+ * be exercised on any host. Returns a function that restores the original
+ * descriptor.
+ */
+function stubPlatform(platform: string): () => void {
+  const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: platform });
+  return () => {
+    if (descriptor) {
+      Object.defineProperty(process, "platform", descriptor);
+    }
+  };
+}
+
+/**
+ * Temporarily replace process.geteuid so the effective user can be
+ * exercised on any host. On platforms without geteuid (Windows), the
+ * method is defined for the duration of the test instead of spying on a
+ * missing method. Returns a function that restores the original state.
+ */
+function stubEuid(euid: number): () => void {
+  if (typeof process.geteuid === "function") {
+    const spy = vi.spyOn(process, "geteuid").mockReturnValue(euid);
+    return () => spy.mockRestore();
+  }
+  Object.defineProperty(process, "geteuid", {
+    value: () => euid,
+    configurable: true,
+    writable: true,
+  });
+  return () => {
+    Reflect.deleteProperty(process, "geteuid");
+  };
+}
+
+/**
+ * Restore an environment variable to a previously captured value,
+ * deleting it when it was originally absent. (Assigning an absent value
+ * back would store the literal string "undefined".)
+ */
+function restoreEnvVar(name: string, value: string | undefined): void {
+  if (value === undefined) {
+    delete process.env[name];
+  } else {
+    process.env[name] = value;
+  }
+}
+
+function lastSpawnArgs(): string[] {
+  const calls = vi.mocked(spawn).mock.calls;
+  return calls[calls.length - 1][1] as string[];
+}
+
 function mockProfile(profileDir = "/tmp/chromium-ocr-test-profile"): void {
   vi.mocked(mkdtemp).mockResolvedValue(profileDir);
   vi.mocked(cp).mockResolvedValue(undefined);
@@ -347,6 +401,12 @@ describe("ChromeSearchifyPrinter", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useRealTimers();
+    // Default to a non-root identity so the suite is deterministic on
+    // hosts that run as root (e.g. Linux containers): the root-on-Linux
+    // sandbox refusal must be opted into per test via stubEuid.
+    if (typeof process.geteuid === "function") {
+      vi.spyOn(process, "geteuid").mockReturnValue(1000);
+    }
     printer = new ChromeSearchifyPrinter();
   });
 
@@ -463,6 +523,9 @@ describe("ChromeSearchifyPrinter", () => {
   it("copies Screen AI assets during profile setup", async () => {
     const originalHome = process.env.HOME;
     process.env.HOME = "/Users/tester";
+    // The asserted paths below are the macOS ones; pin the platform so the
+    // test exercises the darwin resolution on any host.
+    const restorePlatform = stubPlatform("darwin");
 
     try {
       mockSearchifyRuntime({ chromePath: "/custom/chrome" });
@@ -481,7 +544,41 @@ describe("ChromeSearchifyPrinter", () => {
         "/tmp/chromium-ocr-test-profile/Local State",
       );
     } finally {
-      process.env.HOME = originalHome;
+      restoreEnvVar("HOME", originalHome);
+      restorePlatform();
+    }
+  });
+
+  it("copies Screen AI assets from the Linux user data directory on linux", async () => {
+    const originalHome = process.env.HOME;
+    const originalXdgConfigHome = process.env.XDG_CONFIG_HOME;
+    const originalChromeConfigHome = process.env.CHROME_CONFIG_HOME;
+    process.env.HOME = "/home/tester";
+    delete process.env.XDG_CONFIG_HOME;
+    delete process.env.CHROME_CONFIG_HOME;
+    const restorePlatform = stubPlatform("linux");
+
+    try {
+      mockSearchifyRuntime({ chromePath: "/custom/chrome" });
+
+      await printer.searchifyToFile("/tmp/input.pdf", "/tmp/output.pdf", {
+        chromePath: "/custom/chrome",
+      });
+
+      expect(cp).toHaveBeenCalledWith(
+        "/home/tester/.config/google-chrome/screen_ai",
+        "/tmp/chromium-ocr-test-profile/screen_ai",
+        { recursive: true },
+      );
+      expect(cp).toHaveBeenCalledWith(
+        "/home/tester/.config/google-chrome/Local State",
+        "/tmp/chromium-ocr-test-profile/Local State",
+      );
+    } finally {
+      restoreEnvVar("HOME", originalHome);
+      restoreEnvVar("XDG_CONFIG_HOME", originalXdgConfigHome);
+      restoreEnvVar("CHROME_CONFIG_HOME", originalChromeConfigHome);
+      restorePlatform();
     }
   });
 
@@ -525,6 +622,142 @@ describe("ChromeSearchifyPrinter", () => {
       expect.arrayContaining(["--headless=new"]),
       expect.any(Object),
     );
+  });
+
+  it("refuses to run as root on linux without an explicit noSandbox opt-in", async () => {
+    const restorePlatform = stubPlatform("linux");
+    const restoreEuid = stubEuid(0);
+
+    try {
+      mockSearchifyRuntime({ chromePath: "/custom/chrome" });
+
+      await expect(
+        printer.searchifyToFile("/tmp/input.pdf", "/tmp/output.pdf", {
+          chromePath: "/custom/chrome",
+        }),
+      ).rejects.toThrow(
+        "Chrome cannot run as root on Linux with its sandbox enabled. " +
+          "Running as a non-root user is recommended. " +
+          "If running as root is unavoidable, explicitly pass the noSandbox: true " +
+          "library option (or the --no-sandbox CLI flag) to disable the Chrome " +
+          "sandbox at your own risk.",
+      );
+
+      // The refusal happens before the profile is copied and before
+      // Chrome is spawned.
+      expect(mkdtemp).not.toHaveBeenCalled();
+      expect(cp).not.toHaveBeenCalled();
+      expect(spawn).not.toHaveBeenCalled();
+    } finally {
+      restoreEuid();
+      restorePlatform();
+    }
+  });
+
+  it("refuses to run as root on linux when noSandbox is false", async () => {
+    const restorePlatform = stubPlatform("linux");
+    const restoreEuid = stubEuid(0);
+
+    try {
+      mockSearchifyRuntime({ chromePath: "/custom/chrome" });
+
+      await expect(
+        printer.searchifyToFile("/tmp/input.pdf", "/tmp/output.pdf", {
+          chromePath: "/custom/chrome",
+          noSandbox: false,
+        }),
+      ).rejects.toThrow(
+        "Chrome cannot run as root on Linux with its sandbox enabled.",
+      );
+
+      expect(spawn).not.toHaveBeenCalled();
+    } finally {
+      restoreEuid();
+      restorePlatform();
+    }
+  });
+
+  it("adds --no-sandbox and warns when running as root on linux with noSandbox=true", async () => {
+    const restorePlatform = stubPlatform("linux");
+    const restoreEuid = stubEuid(0);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      mockSearchifyRuntime({ chromePath: "/custom/chrome" });
+
+      await printer.searchifyToFile("/tmp/input.pdf", "/tmp/output.pdf", {
+        chromePath: "/custom/chrome",
+        noSandbox: true,
+      });
+
+      expect(lastSpawnArgs()).toContain("--no-sandbox");
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining("--no-sandbox"),
+      );
+    } finally {
+      restoreEuid();
+      restorePlatform();
+    }
+  });
+
+  it("keeps the legacy spawn arguments for a non-root linux user", async () => {
+    const restorePlatform = stubPlatform("linux");
+    const restoreEuid = stubEuid(1000);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      mockSearchifyRuntime({ chromePath: "/custom/chrome" });
+
+      await printer.searchifyToFile("/tmp/input.pdf", "/tmp/output.pdf", {
+        chromePath: "/custom/chrome",
+      });
+
+      // All eight legacy arguments, in their original order, and
+      // nothing else.
+      expect(spawn).toHaveBeenCalledWith(
+        "/custom/chrome",
+        [
+          expect.stringMatching(/^--remote-debugging-port=\d+$/),
+          "--remote-debugging-address=127.0.0.1",
+          "--user-data-dir=/tmp/chromium-ocr-test-profile",
+          "--no-first-run",
+          "--no-default-browser-check",
+          "--enable-features=PdfSearchify,PdfSearchifySave",
+          "--disable-gpu",
+          "--headless=new",
+        ],
+        { stdio: ["ignore", "pipe", "pipe"], detached: true },
+      );
+      expect(errorSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining("--no-sandbox"),
+      );
+    } finally {
+      restoreEuid();
+      restorePlatform();
+    }
+  });
+
+  it("noSandbox=true disables the sandbox and warns even for a non-root user", async () => {
+    const restorePlatform = stubPlatform("linux");
+    const restoreEuid = stubEuid(1000);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      mockSearchifyRuntime({ chromePath: "/custom/chrome" });
+
+      await printer.searchifyToFile("/tmp/input.pdf", "/tmp/output.pdf", {
+        chromePath: "/custom/chrome",
+        noSandbox: true,
+      });
+
+      expect(lastSpawnArgs()).toContain("--no-sandbox");
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining("--no-sandbox"),
+      );
+    } finally {
+      restoreEuid();
+      restorePlatform();
+    }
   });
 
   it("rejects when CDP never becomes healthy and cleans up", async () => {
@@ -992,7 +1225,7 @@ describe("ChromeSearchifyPrinter", () => {
       expect.stringContaining("Optional profile asset copy failed"),
     );
 
-    process.env.HOME = originalHome;
+    restoreEnvVar("HOME", originalHome);
   });
 
   it("returns OcrVerificationResult from searchifyToFile", async () => {

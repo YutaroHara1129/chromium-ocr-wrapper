@@ -20,6 +20,10 @@ import {
 } from "../utils/upload-server.js";
 import { saveAndUpload } from "./viewer-save-ops.js";
 import { verifyPerPageText } from "../utils/pdf-info.js";
+import {
+  resolveChromeSandbox,
+  resolveChromeUserDataDir,
+} from "../utils/chrome-platform.js";
 
 const DEFAULT_CHROME_PATHS: Record<string, string[]> = {
   darwin: [
@@ -57,6 +61,22 @@ export class ChromeSearchifyPrinter implements IChromeSearchifyPrinter {
     options: SearchifyToFileOptions | undefined,
     allowLocalRetry: boolean,
   ): Promise<OcrVerificationResult> {
+    // Resolve the sandbox handling before anything else: as root on
+    // Linux, Chrome cannot start with the sandbox enabled, and the
+    // sandbox is never disabled implicitly, so without an explicit
+    // opt-in the conversion fails here — before the profile is copied
+    // and before Chrome is spawned.
+    const euid =
+      typeof process.geteuid === "function" ? process.geteuid() : undefined;
+    const sandboxResolution = resolveChromeSandbox(
+      process.platform,
+      euid,
+      options?.noSandbox,
+    );
+    if (sandboxResolution.errorMessage) {
+      throw new Error(sandboxResolution.errorMessage);
+    }
+
     const chunkSize = options?.chunkSize ?? 50;
     if (chunkSize > 0) {
       try {
@@ -99,6 +119,17 @@ export class ChromeSearchifyPrinter implements IChromeSearchifyPrinter {
       );
     }
 
+    const disableSandbox = sandboxResolution.disableSandbox;
+
+    if (disableSandbox) {
+      // Not gated on verbose: disabling the sandbox weakens Chrome's
+      // security boundary, so it must never happen silently.
+      console.error(
+        "[ChromeSearchifyPrinter] Warning: launching Chrome with --no-sandbox; " +
+          "the Chrome sandbox is disabled. Running as a non-root user is recommended.",
+      );
+    }
+
     this.chromeProcess = spawn(
       chromePath,
       [
@@ -110,6 +141,7 @@ export class ChromeSearchifyPrinter implements IChromeSearchifyPrinter {
         "--enable-features=PdfSearchify,PdfSearchifySave",
         "--disable-gpu",
         "--headless=new",
+        ...(disableSandbox ? ["--no-sandbox"] : []),
       ],
       { stdio: ["ignore", "pipe", "pipe"], detached: true },
     );
@@ -789,19 +821,25 @@ export class ChromeSearchifyPrinter implements IChromeSearchifyPrinter {
     const profileDir = await mkdtemp(join(tmpdir(), "chromium-ocr-"));
     const homeDir = process.env.HOME ?? "";
 
-    const screenAiSrc = `${homeDir}/Library/Application Support/Google/Chrome/screen_ai`;
-    const localStateSrc = `${homeDir}/Library/Application Support/Google/Chrome/Local State`;
+    const userDataDir = resolveChromeUserDataDir(
+      process.platform,
+      process.env,
+      homeDir,
+    );
 
-    await this.copyOptionalProfileAsset(
-      screenAiSrc,
-      `${profileDir}/screen_ai`,
-      { recursive: true, verbose },
-    );
-    await this.copyOptionalProfileAsset(
-      localStateSrc,
-      `${profileDir}/Local State`,
-      { verbose },
-    );
+    if (userDataDir) {
+      const separator = process.platform === "win32" ? "\\" : "/";
+      await this.copyOptionalProfileAsset(
+        `${userDataDir}${separator}screen_ai`,
+        `${profileDir}/screen_ai`,
+        { recursive: true, verbose },
+      );
+      await this.copyOptionalProfileAsset(
+        `${userDataDir}${separator}Local State`,
+        `${profileDir}/Local State`,
+        { verbose },
+      );
+    }
 
     return profileDir;
   }
