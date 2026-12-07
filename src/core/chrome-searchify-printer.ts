@@ -20,6 +20,7 @@ import {
 } from "../utils/upload-server.js";
 import { saveAndUpload } from "./viewer-save-ops.js";
 import { verifyPerPageText } from "../utils/pdf-info.js";
+import { resolveChromeUserDataDir } from "../utils/chrome-platform.js";
 
 const DEFAULT_CHROME_PATHS: Record<string, string[]> = {
   darwin: [
@@ -789,19 +790,25 @@ export class ChromeSearchifyPrinter implements IChromeSearchifyPrinter {
     const profileDir = await mkdtemp(join(tmpdir(), "chromium-ocr-"));
     const homeDir = process.env.HOME ?? "";
 
-    const screenAiSrc = `${homeDir}/Library/Application Support/Google/Chrome/screen_ai`;
-    const localStateSrc = `${homeDir}/Library/Application Support/Google/Chrome/Local State`;
+    const userDataDir = resolveChromeUserDataDir(
+      process.platform,
+      process.env,
+      homeDir,
+    );
 
-    await this.copyOptionalProfileAsset(
-      screenAiSrc,
-      `${profileDir}/screen_ai`,
-      { recursive: true, verbose },
-    );
-    await this.copyOptionalProfileAsset(
-      localStateSrc,
-      `${profileDir}/Local State`,
-      { verbose },
-    );
+    if (userDataDir) {
+      const separator = process.platform === "win32" ? "\\" : "/";
+      await this.copyOptionalProfileAsset(
+        `${userDataDir}${separator}screen_ai`,
+        `${profileDir}/screen_ai`,
+        { recursive: true, verbose },
+      );
+      await this.copyOptionalProfileAsset(
+        `${userDataDir}${separator}Local State`,
+        `${profileDir}/Local State`,
+        { verbose },
+      );
+    }
 
     return profileDir;
   }

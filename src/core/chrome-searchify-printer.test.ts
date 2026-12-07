@@ -200,6 +200,21 @@ function createBrowser(page: MockPage): { browser: MockBrowser; context: { newPa
   return { browser, context };
 }
 
+/**
+ * Temporarily replace process.platform so platform-dependent behavior can
+ * be exercised on any host. Returns a function that restores the original
+ * descriptor.
+ */
+function stubPlatform(platform: string): () => void {
+  const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: platform });
+  return () => {
+    if (descriptor) {
+      Object.defineProperty(process, "platform", descriptor);
+    }
+  };
+}
+
 function mockProfile(profileDir = "/tmp/chromium-ocr-test-profile"): void {
   vi.mocked(mkdtemp).mockResolvedValue(profileDir);
   vi.mocked(cp).mockResolvedValue(undefined);
@@ -463,6 +478,9 @@ describe("ChromeSearchifyPrinter", () => {
   it("copies Screen AI assets during profile setup", async () => {
     const originalHome = process.env.HOME;
     process.env.HOME = "/Users/tester";
+    // The asserted paths below are the macOS ones; pin the platform so the
+    // test exercises the darwin resolution on any host.
+    const restorePlatform = stubPlatform("darwin");
 
     try {
       mockSearchifyRuntime({ chromePath: "/custom/chrome" });
@@ -482,6 +500,48 @@ describe("ChromeSearchifyPrinter", () => {
       );
     } finally {
       process.env.HOME = originalHome;
+      restorePlatform();
+    }
+  });
+
+  it("copies Screen AI assets from the Linux user data directory on linux", async () => {
+    const originalHome = process.env.HOME;
+    const originalXdgConfigHome = process.env.XDG_CONFIG_HOME;
+    const originalChromeConfigHome = process.env.CHROME_CONFIG_HOME;
+    process.env.HOME = "/home/tester";
+    delete process.env.XDG_CONFIG_HOME;
+    delete process.env.CHROME_CONFIG_HOME;
+    const restorePlatform = stubPlatform("linux");
+
+    try {
+      mockSearchifyRuntime({ chromePath: "/custom/chrome" });
+
+      await printer.searchifyToFile("/tmp/input.pdf", "/tmp/output.pdf", {
+        chromePath: "/custom/chrome",
+      });
+
+      expect(cp).toHaveBeenCalledWith(
+        "/home/tester/.config/google-chrome/screen_ai",
+        "/tmp/chromium-ocr-test-profile/screen_ai",
+        { recursive: true },
+      );
+      expect(cp).toHaveBeenCalledWith(
+        "/home/tester/.config/google-chrome/Local State",
+        "/tmp/chromium-ocr-test-profile/Local State",
+      );
+    } finally {
+      process.env.HOME = originalHome;
+      if (originalXdgConfigHome === undefined) {
+        delete process.env.XDG_CONFIG_HOME;
+      } else {
+        process.env.XDG_CONFIG_HOME = originalXdgConfigHome;
+      }
+      if (originalChromeConfigHome === undefined) {
+        delete process.env.CHROME_CONFIG_HOME;
+      } else {
+        process.env.CHROME_CONFIG_HOME = originalChromeConfigHome;
+      }
+      restorePlatform();
     }
   });
 
