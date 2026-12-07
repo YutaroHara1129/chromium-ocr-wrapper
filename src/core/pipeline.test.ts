@@ -323,6 +323,47 @@ describe("ConversionPipeline", () => {
     );
   });
 
+  it("passes noSandbox=false through to searchifyToFile", async () => {
+    await setupStatForNewOutput(42);
+    (mocks.pdfAnalyzer.analyze as ReturnType<typeof vi.fn>).mockResolvedValue(imageOnlyAnalysis());
+
+    await pipeline.convert({
+      inputPath: "/input/test.pdf",
+      outputPath: "/output/test.pdf",
+      noSandbox: false,
+    });
+
+    // false must be forwarded as false: a relay that drops falsy values
+    // would silently lose the caller's explicit sandbox decision.
+    expect(mocks.searchifyPrinter.searchifyToFile).toHaveBeenCalledWith(
+      "/input/test.pdf",
+      "/output/test.pdf",
+      {
+        chromePath: undefined,
+        verbose: undefined,
+        onOcrProgress: undefined,
+        noSandbox: false,
+      },
+    );
+  });
+
+  it("passes noSandbox=true through to searchifyToFile", async () => {
+    await setupStatForNewOutput(42);
+    (mocks.pdfAnalyzer.analyze as ReturnType<typeof vi.fn>).mockResolvedValue(imageOnlyAnalysis());
+
+    await pipeline.convert({
+      inputPath: "/input/test.pdf",
+      outputPath: "/output/test.pdf",
+      noSandbox: true,
+    });
+
+    expect(mocks.searchifyPrinter.searchifyToFile).toHaveBeenCalledWith(
+      "/input/test.pdf",
+      "/output/test.pdf",
+      expect.objectContaining({ noSandbox: true }),
+    );
+  });
+
   it("returns textSize from output file stat", async () => {
     await setupStatForNewOutput(98765);
     (mocks.pdfAnalyzer.analyze as ReturnType<typeof vi.fn>).mockResolvedValue(imageOnlyAnalysis());

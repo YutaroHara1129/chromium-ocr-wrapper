@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  CHROME_ROOT_SANDBOX_ERROR_MESSAGE,
+  resolveChromeSandbox,
   resolveChromeUserDataDir,
-  shouldDisableChromeSandbox,
 } from "./chrome-platform.js";
 
 describe("resolveChromeUserDataDir", () => {
@@ -85,27 +86,71 @@ describe("resolveChromeUserDataDir", () => {
   });
 });
 
-describe("shouldDisableChromeSandbox", () => {
-  it("disables the sandbox for root on linux by default", () => {
-    expect(shouldDisableChromeSandbox("linux", 0)).toBe(true);
+describe("resolveChromeSandbox", () => {
+  it("refuses root on linux without an explicit opt-in", () => {
+    const resolution = resolveChromeSandbox("linux", 0);
+    expect(resolution.disableSandbox).toBe(false);
+    expect(resolution.errorMessage).toBe(CHROME_ROOT_SANDBOX_ERROR_MESSAGE);
+    expect(resolution.errorMessage).toContain("cannot run as root");
+    expect(resolution.errorMessage).toContain("non-root user is recommended");
+    expect(resolution.errorMessage).toContain("noSandbox: true");
+    expect(resolution.errorMessage).toContain("--no-sandbox");
   });
 
-  it("keeps the sandbox for a non-root user on linux", () => {
-    expect(shouldDisableChromeSandbox("linux", 1000)).toBe(false);
+  it("refuses root on linux even when the override is explicitly false", () => {
+    const resolution = resolveChromeSandbox("linux", 0, false);
+    expect(resolution.disableSandbox).toBe(false);
+    expect(resolution.errorMessage).toBe(CHROME_ROOT_SANDBOX_ERROR_MESSAGE);
+  });
+
+  it("disables the sandbox for root on linux only with an explicit opt-in", () => {
+    expect(resolveChromeSandbox("linux", 0, true)).toEqual({
+      disableSandbox: true,
+    });
+  });
+
+  it("keeps the sandbox for a non-root user on linux by default", () => {
+    expect(resolveChromeSandbox("linux", 1000)).toEqual({
+      disableSandbox: false,
+    });
+    expect(resolveChromeSandbox("linux", 1000, false)).toEqual({
+      disableSandbox: false,
+    });
   });
 
   it("keeps the sandbox on linux when the effective UID is unknown", () => {
-    expect(shouldDisableChromeSandbox("linux", undefined)).toBe(false);
+    expect(resolveChromeSandbox("linux", undefined)).toEqual({
+      disableSandbox: false,
+    });
   });
 
-  it("keeps the sandbox for root on other platforms", () => {
-    expect(shouldDisableChromeSandbox("darwin", 0)).toBe(false);
-    expect(shouldDisableChromeSandbox("win32", 0)).toBe(false);
+  it("never refuses root on other platforms", () => {
+    expect(resolveChromeSandbox("darwin", 0)).toEqual({
+      disableSandbox: false,
+    });
+    expect(resolveChromeSandbox("win32", 0)).toEqual({
+      disableSandbox: false,
+    });
   });
 
-  it("an explicit override wins over the automatic decision in both directions", () => {
-    expect(shouldDisableChromeSandbox("linux", 0, false)).toBe(false);
-    expect(shouldDisableChromeSandbox("linux", 1000, true)).toBe(true);
-    expect(shouldDisableChromeSandbox("darwin", 1000, true)).toBe(true);
+  it("an explicit true disables the sandbox on any platform and user", () => {
+    expect(resolveChromeSandbox("linux", 1000, true)).toEqual({
+      disableSandbox: true,
+    });
+    expect(resolveChromeSandbox("darwin", 1000, true)).toEqual({
+      disableSandbox: true,
+    });
+  });
+
+  it("treats non-boolean override values as omitted", () => {
+    const truthyString = "false" as unknown as boolean;
+    expect(resolveChromeSandbox("linux", 1000, truthyString)).toEqual({
+      disableSandbox: false,
+    });
+    // As root, a non-boolean value must not silently disable the sandbox;
+    // it falls back to the refusal, like an omitted override.
+    const asRoot = resolveChromeSandbox("linux", 0, truthyString);
+    expect(asRoot.disableSandbox).toBe(false);
+    expect(asRoot.errorMessage).toBe(CHROME_ROOT_SANDBOX_ERROR_MESSAGE);
   });
 });

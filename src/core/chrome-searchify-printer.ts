@@ -21,8 +21,8 @@ import {
 import { saveAndUpload } from "./viewer-save-ops.js";
 import { verifyPerPageText } from "../utils/pdf-info.js";
 import {
+  resolveChromeSandbox,
   resolveChromeUserDataDir,
-  shouldDisableChromeSandbox,
 } from "../utils/chrome-platform.js";
 
 const DEFAULT_CHROME_PATHS: Record<string, string[]> = {
@@ -61,6 +61,22 @@ export class ChromeSearchifyPrinter implements IChromeSearchifyPrinter {
     options: SearchifyToFileOptions | undefined,
     allowLocalRetry: boolean,
   ): Promise<OcrVerificationResult> {
+    // Resolve the sandbox handling before anything else: as root on
+    // Linux, Chrome cannot start with the sandbox enabled, and the
+    // sandbox is never disabled implicitly, so without an explicit
+    // opt-in the conversion fails here — before the profile is copied
+    // and before Chrome is spawned.
+    const euid =
+      typeof process.geteuid === "function" ? process.geteuid() : undefined;
+    const sandboxResolution = resolveChromeSandbox(
+      process.platform,
+      euid,
+      options?.noSandbox,
+    );
+    if (sandboxResolution.errorMessage) {
+      throw new Error(sandboxResolution.errorMessage);
+    }
+
     const chunkSize = options?.chunkSize ?? 50;
     if (chunkSize > 0) {
       try {
@@ -103,13 +119,7 @@ export class ChromeSearchifyPrinter implements IChromeSearchifyPrinter {
       );
     }
 
-    const euid =
-      typeof process.geteuid === "function" ? process.geteuid() : undefined;
-    const disableSandbox = shouldDisableChromeSandbox(
-      process.platform,
-      euid,
-      options?.noSandbox,
-    );
+    const disableSandbox = sandboxResolution.disableSandbox;
 
     if (disableSandbox) {
       // Not gated on verbose: disabling the sandbox weakens Chrome's

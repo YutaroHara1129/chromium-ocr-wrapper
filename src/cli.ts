@@ -33,13 +33,13 @@ export const CLI_FLAGS = [
   {
     flags: "--sandbox",
     description:
-      "Launch Chrome with its sandbox enabled (overrides the root-on-Linux default)",
+      "Launch Chrome with its sandbox enabled (the default; as root on Linux this is an error without --no-sandbox)",
     hasValue: false,
   },
   {
     flags: "--no-sandbox",
     description:
-      "Launch Chrome with --no-sandbox (default: only when running as root on Linux)",
+      "Launch Chrome with --no-sandbox, disabling the Chrome sandbox (required as root on Linux; a warning is printed)",
     hasValue: false,
   },
   {
