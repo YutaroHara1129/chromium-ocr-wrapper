@@ -20,7 +20,10 @@ import {
 } from "../utils/upload-server.js";
 import { saveAndUpload } from "./viewer-save-ops.js";
 import { verifyPerPageText } from "../utils/pdf-info.js";
-import { resolveChromeUserDataDir } from "../utils/chrome-platform.js";
+import {
+  resolveChromeUserDataDir,
+  shouldDisableChromeSandbox,
+} from "../utils/chrome-platform.js";
 
 const DEFAULT_CHROME_PATHS: Record<string, string[]> = {
   darwin: [
@@ -100,6 +103,23 @@ export class ChromeSearchifyPrinter implements IChromeSearchifyPrinter {
       );
     }
 
+    const euid =
+      typeof process.geteuid === "function" ? process.geteuid() : undefined;
+    const disableSandbox = shouldDisableChromeSandbox(
+      process.platform,
+      euid,
+      options?.noSandbox,
+    );
+
+    if (disableSandbox) {
+      // Not gated on verbose: disabling the sandbox weakens Chrome's
+      // security boundary, so it must never happen silently.
+      console.error(
+        "[ChromeSearchifyPrinter] Warning: launching Chrome with --no-sandbox; " +
+          "the Chrome sandbox is disabled. Running as a non-root user is recommended.",
+      );
+    }
+
     this.chromeProcess = spawn(
       chromePath,
       [
@@ -111,6 +131,7 @@ export class ChromeSearchifyPrinter implements IChromeSearchifyPrinter {
         "--enable-features=PdfSearchify,PdfSearchifySave",
         "--disable-gpu",
         "--headless=new",
+        ...(disableSandbox ? ["--no-sandbox"] : []),
       ],
       { stdio: ["ignore", "pipe", "pipe"], detached: true },
     );

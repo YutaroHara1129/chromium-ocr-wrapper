@@ -55,6 +55,7 @@ export class ConversionPipeline implements IConversionPipeline {
           chromePath: options.chromePath,
           verbose: options.verbose,
           onOcrProgress: options.onOcrProgress,
+          noSandbox: options.noSandbox,
         },
       );
 

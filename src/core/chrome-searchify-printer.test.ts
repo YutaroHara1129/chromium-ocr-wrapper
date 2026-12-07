@@ -215,6 +215,11 @@ function stubPlatform(platform: string): () => void {
   };
 }
 
+function lastSpawnArgs(): string[] {
+  const calls = vi.mocked(spawn).mock.calls;
+  return calls[calls.length - 1][1] as string[];
+}
+
 function mockProfile(profileDir = "/tmp/chromium-ocr-test-profile"): void {
   vi.mocked(mkdtemp).mockResolvedValue(profileDir);
   vi.mocked(cp).mockResolvedValue(undefined);
@@ -585,6 +590,104 @@ describe("ChromeSearchifyPrinter", () => {
       expect.arrayContaining(["--headless=new"]),
       expect.any(Object),
     );
+  });
+
+  it("adds --no-sandbox and warns when running as root on linux", async () => {
+    const restorePlatform = stubPlatform("linux");
+    vi.spyOn(process, "geteuid").mockReturnValue(0);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      mockSearchifyRuntime({ chromePath: "/custom/chrome" });
+
+      await printer.searchifyToFile("/tmp/input.pdf", "/tmp/output.pdf", {
+        chromePath: "/custom/chrome",
+      });
+
+      expect(lastSpawnArgs()).toContain("--no-sandbox");
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining("--no-sandbox"),
+      );
+    } finally {
+      restorePlatform();
+    }
+  });
+
+  it("keeps the legacy spawn arguments for a non-root linux user", async () => {
+    const restorePlatform = stubPlatform("linux");
+    vi.spyOn(process, "geteuid").mockReturnValue(1000);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      mockSearchifyRuntime({ chromePath: "/custom/chrome" });
+
+      await printer.searchifyToFile("/tmp/input.pdf", "/tmp/output.pdf", {
+        chromePath: "/custom/chrome",
+      });
+
+      const args = lastSpawnArgs();
+      expect(args).not.toContain("--no-sandbox");
+      expect(args).toHaveLength(8);
+      expect(args).toEqual(
+        expect.arrayContaining([
+          "--remote-debugging-address=127.0.0.1",
+          "--no-first-run",
+          "--no-default-browser-check",
+          "--enable-features=PdfSearchify,PdfSearchifySave",
+          "--disable-gpu",
+          "--headless=new",
+        ]),
+      );
+      expect(errorSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining("--no-sandbox"),
+      );
+    } finally {
+      restorePlatform();
+    }
+  });
+
+  it("noSandbox=false keeps the sandbox even when running as root on linux", async () => {
+    const restorePlatform = stubPlatform("linux");
+    vi.spyOn(process, "geteuid").mockReturnValue(0);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      mockSearchifyRuntime({ chromePath: "/custom/chrome" });
+
+      await printer.searchifyToFile("/tmp/input.pdf", "/tmp/output.pdf", {
+        chromePath: "/custom/chrome",
+        noSandbox: false,
+      });
+
+      expect(lastSpawnArgs()).not.toContain("--no-sandbox");
+      expect(errorSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining("--no-sandbox"),
+      );
+    } finally {
+      restorePlatform();
+    }
+  });
+
+  it("noSandbox=true disables the sandbox even for a non-root user", async () => {
+    const restorePlatform = stubPlatform("linux");
+    vi.spyOn(process, "geteuid").mockReturnValue(1000);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      mockSearchifyRuntime({ chromePath: "/custom/chrome" });
+
+      await printer.searchifyToFile("/tmp/input.pdf", "/tmp/output.pdf", {
+        chromePath: "/custom/chrome",
+        noSandbox: true,
+      });
+
+      expect(lastSpawnArgs()).toContain("--no-sandbox");
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining("--no-sandbox"),
+      );
+    } finally {
+      restorePlatform();
+    }
   });
 
   it("rejects when CDP never becomes healthy and cleans up", async () => {

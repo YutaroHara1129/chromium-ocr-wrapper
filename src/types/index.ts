@@ -49,11 +49,27 @@ export interface ConversionOptions {
   chromePath?: string;
   ocrTimeoutMs?: number;
   onOcrProgress?: OcrProgressCallback;
+  /**
+   * Launch Chrome with --no-sandbox. When omitted, the flag is added only
+   * when running as root on Linux, where Chrome refuses to start with the
+   * sandbox enabled. Set to false to keep the sandbox even as root, or to
+   * true to disable it for any user. A warning is printed whenever the
+   * sandbox is disabled.
+   */
+  noSandbox?: boolean;
 }
 
 export interface SearchifyToFileOptions {
   chromePath?: string;
   verbose?: boolean;
+  /**
+   * Launch Chrome with --no-sandbox. When omitted, the flag is added only
+   * when running as root on Linux, where Chrome refuses to start with the
+   * sandbox enabled. Set to false to keep the sandbox even as root, or to
+   * true to disable it for any user. A warning is printed whenever the
+   * sandbox is disabled.
+   */
+  noSandbox?: boolean;
   saveTimeoutMs?: number;
   uploadTimeoutMs?: number;
   ocrTimeoutMs?: number;

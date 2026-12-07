@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { resolveChromeUserDataDir } from "./chrome-platform.js";
+import {
+  resolveChromeUserDataDir,
+  shouldDisableChromeSandbox,
+} from "./chrome-platform.js";
 
 describe("resolveChromeUserDataDir", () => {
   it("resolves the legacy macOS user data directory on darwin", () => {
@@ -74,5 +77,30 @@ describe("resolveChromeUserDataDir", () => {
 
   it("returns undefined for unknown platforms", () => {
     expect(resolveChromeUserDataDir("freebsd", {}, "/home/tester")).toBeUndefined();
+  });
+});
+
+describe("shouldDisableChromeSandbox", () => {
+  it("disables the sandbox for root on linux by default", () => {
+    expect(shouldDisableChromeSandbox("linux", 0)).toBe(true);
+  });
+
+  it("keeps the sandbox for a non-root user on linux", () => {
+    expect(shouldDisableChromeSandbox("linux", 1000)).toBe(false);
+  });
+
+  it("keeps the sandbox on linux when the effective UID is unknown", () => {
+    expect(shouldDisableChromeSandbox("linux", undefined)).toBe(false);
+  });
+
+  it("keeps the sandbox for root on other platforms", () => {
+    expect(shouldDisableChromeSandbox("darwin", 0)).toBe(false);
+    expect(shouldDisableChromeSandbox("win32", 0)).toBe(false);
+  });
+
+  it("an explicit override wins over the automatic decision in both directions", () => {
+    expect(shouldDisableChromeSandbox("linux", 0, false)).toBe(false);
+    expect(shouldDisableChromeSandbox("linux", 1000, true)).toBe(true);
+    expect(shouldDisableChromeSandbox("darwin", 1000, true)).toBe(true);
   });
 });
