@@ -11,8 +11,13 @@ describe("resolveChromeUserDataDir", () => {
     );
   });
 
-  it("returns undefined on darwin when the home directory is unknown", () => {
-    expect(resolveChromeUserDataDir("darwin", {}, "")).toBeUndefined();
+  it("returns the legacy macOS path on darwin even when the home directory is empty", () => {
+    // The legacy implementation interpolated HOME unconditionally, so an
+    // empty HOME produced "/Library/Application Support/Google/Chrome".
+    // Darwin resolution must never fall back to skipping the copy.
+    expect(resolveChromeUserDataDir("darwin", {}, "")).toBe(
+      "/Library/Application Support/Google/Chrome",
+    );
   });
 
   it("prefers CHROME_CONFIG_HOME over XDG_CONFIG_HOME on linux", () => {
